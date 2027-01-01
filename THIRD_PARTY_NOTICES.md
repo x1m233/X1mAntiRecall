@@ -69,6 +69,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## lovkem1/LOKK (reference only)
+
+Source: https://github.com/lovkem1/OKK
+
+No source files were copied. Its `okk_adaptation.json` / README were used as a cross-check
+for WeChat 8.0.81 (3240) obfuscated class hints (revoke handler `o61.u`, storage `j9`,
+message `i9`). All final mappings in v1.3.1 were verified directly against the official
+WeChat 8.0.81 / 3240 APK dex.
+
 ## io.github.libxposed:api
 
 Source: https://github.com/libxposed/api (Maven Central `io.github.libxposed:api:102.0.0`)

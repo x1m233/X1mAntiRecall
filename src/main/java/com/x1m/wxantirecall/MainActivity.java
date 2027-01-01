@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView footer = tv("v1.3.0 \u00b7 \u4ec5\u672c\u5730 \u00b7 \u65e0\u7f51\u7edc\u6743\u9650 \u00b7 \u5fae\u4fe1 8.0.80 (3220)", 12, MUTED, false);
+        TextView footer = tv("v1.3.1 \u00b7 \u4ec5\u672c\u5730 \u00b7 \u65e0\u7f51\u7edc\u6743\u9650 \u00b7 \u5fae\u4fe1 8.0.80 (3220) / 8.0.81 (3240)", 12, MUTED, false);
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(0, dp(4), 0, dp(8));
         root.addView(footer);

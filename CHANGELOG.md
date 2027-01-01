@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.3.1 (versionCode 5)
+
+### Added
+- **WeChat 8.0.81 (versionCode 3240, domestic/official build) adaptation**:
+  - revoke handler `o61.u#d(String,long,p0,String,String,String)` (was `w41.u#c` on 3220)
+  - message storage `com.tencent.mm.storage.j9` with lookup `S3(String,long) -> i9` and insert `Dc(i9) -> long`
+  - message entity `com.tencent.mm.storage.i9` (`j()`, `K0()`, `getCreateTime()`, `getType()`; `C0()` isSend, `r1()/Y0()/a1()/i1()/q1()/o1()/setType()` via `i9`/`tm.d8`)
+  - plugin locator: `jr0.i1#v(gt3.c4.class) -> h2#ik() -> j9`
+- **Renderer-independent locator for 8.0.81**: `LocatorCodec` appends an invisible zero-width locator suffix (U+200B/U+200C) to the stored notice content; hooks `com.tencent.mm.ui.widget.MMNeat7extView` text setters `b(CharSequence)` and `c(CharSequence, BufferType, Boolean)`, decodes talker/localId and applies the native `z0` clickable span. Clicking still publishes `ScrollChattingUIConversationListEvent` (`qm.pt` fields a/b/c) to locate the original message.
+- Version routing table keeps both 8.0.80 (3220) and 8.0.81 (3240); other versions do not install business hooks.
+- `LocatorCodecTest` added to the pure-JDK test suite (round-trip, group talker, Unicode, tamper/truncation rejection).
+
+### Changed
+- Manifest version `1.3.1-wx3220-3240`, versionCode 5.
+- `X1mAntiRecall` refactored around `VersionSpec` (`w41.u/g9/f9` for 3220; `o61.u/j9/i9` for 3240).
+- `LocatorCodec` extracted as pure Java helper in `com.x1m.wxantirecall.LocatorCodec`.
+- README updated with 8.0.81 mapping table, NeatTextView locator notes and new troubleshooting lines.
+
+### Verification notes
+- 8.0.81 mappings statically verified against the official APK `weixin8081android3240_0x28005130_arm64.apk` (versionName 8.0.81, versionCode 3240): `o61.u#d` signature, `j9#S3/Dc`, `i9`/`tm.d8` method names, `z0` span methods, `ScrollChattingUIConversationListEvent` + `qm.pt` fields.
+- Build passes with Microsoft OpenJDK 21 + Build-Tools 36.0.0 + Platform 36.
+- `FunStatsTest`, `ExcuseGeneratorTest`, `LocatorCodecTest` all pass.
+- On-device regression for 8.0.81 (and the previously pending 8.0.80 UI/locator checks) is still pending because no phone was connected via ADB during the build.
+
 ## v1.3.0 (versionCode 4)
 
 Implements tickets **X1M-AR-002** / GitHub #1 and **X1M-AR-003** / GitHub #2.

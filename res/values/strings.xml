@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">X1m 微信防撤回</string>
-    <string name="xposed_description">X1m 自用微信防撤回模块：拦截对方撤回并保留原消息，支持自定义提示、可点击定位、撤回博物馆、撤回排行榜与随机撤回理由。仅适配微信 8.0.80（versionCode 3220 国内版）。</string>
+    <string name="xposed_description">X1m 自用微信防撤回模块：拦截对方撤回并保留原消息，支持自定义提示、可点击定位、撤回博物馆、撤回排行榜与随机撤回理由。适配微信 8.0.80（3220）与 8.0.81（3240）国内版。</string>
 </resources>

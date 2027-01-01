@@ -1,7 +1,7 @@
 package com.x1m.wxantirecall;
 
-import android.app.Application;
 import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -33,61 +33,133 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 
 /**
- * X1m's minimal WeChat anti-recall module for the domestic WeChat 8.0.80 build (versionCode 3220).
+ * X1mAntiRecall hook entry for WeChat 8.0.80 (3220) and 8.0.81 (3240) domestic builds.
  *
- * Ported from the MIT-licensed yylsping/wechat-anti-recall 1.5.0 architecture, reduced to the
- * verified CN 3220 revoke path:
- *   - revoke handler: w41.u#c(String,long,com.tencent.mm.modelbase.p0,String,String,String)
- *   - message store:   com.tencent.mm.storage.g9 (U3 find, Zb insert)
- *   - message row:     com.tencent.mm.storage.f9 / superclass lm.d8
+ * Architecture adapted from yylsping/wechat-anti-recall 1.5.0 (MIT). Version mappings:
+ *   3220: w41.u#c, g9(U3 find / Zb insert), f9
+ *   3240: o61.u#d, j9(S3 find / Dc insert), i9
  *
- * Incoming recalls are recognised from the untouched original row (isSend == 0) and the revoke
- * handler's local rewrite is skipped. A plain type=10000 system notice is inserted after 800 ms.
- * Self recalls and already-processed recall rows are delegated to WeChat untouched.
+ * Both versions bind to the runtime Tinker DelegateLastClassLoader. For 3220 the clickable
+ * locator decorates the system-message row via the renderer; for 3240 a renderer-independent
+ * approach hooks MMNeat7extView text setters and decodes an invisible locator suffix.
  */
 public final class X1mAntiRecall extends XposedModule {
     static final String TAG = "X1mAntiRecall";
     static final String TARGET_PACKAGE = "com.tencent.mm";
-    static final String SUPPORTED_VERSION_NAME = "8.0.80";
-    static final long SUPPORTED_VERSION_CODE = 3220L;
     static final int NOTICE_TYPE = 10000;
     static final long NOTICE_DELAY_MS = 800L;
     static final int CACHE_LIMIT = 512;
 
-    // Verified CN 3220 obfuscated names.
-    static final String CLS_CONSUMER = "w41.u";
-    static final String M_REVOKE = "c";
-    static final String CLS_ENVELOPE = "com.tencent.mm.modelbase.p0";
-    static final String CLS_STORAGE = "com.tencent.mm.storage.g9";
-    static final String M_FIND = "U3";
-    static final String M_INSERT = "Zb";
-    static final String CLS_MESSAGE = "com.tencent.mm.storage.f9";
-    static final String M_IS_SEND = "A0";
-    static final String M_SET_TALKER = "t1";
-    static final String M_SET_CONTENT = "a1";
-    static final String M_SET_CREATE_TIME = "d1";
-    static final String M_SET_TYPE = "setType";
-    static final String M_SET_IS_SEND = "j1";
-    static final String M_SET_STATUS = "s1";
-    static final String M_SET_RESERVED = "q1";
-    static final String CLS_PLUGIN_FACTORY = "zp0.j1";
-    static final String CLS_PLUGIN_C4 = "gp3.c4";
-    static final String M_H2_GET_STORAGE = "Pj";
-    static final String CLS_RENDERER = "com.tencent.mm.ui.chatting.viewitems.un";
-    static final String M_RENDERER = "a";
-    static final String CLS_RENDER_ITEM = "qm5.d";
+    static final int LOCATOR_RENDERER = 0;
+    static final int LOCATOR_NEAT = 1;
+
     static final String CLS_SPAN = "com.tencent.mm.pluginsdk.ui.span.z0";
     static final String CLS_EVENT = "com.tencent.mm.autogen.events.ScrollChattingUIConversationListEvent";
+    static final String CLS_NEAT = "com.tencent.mm.ui.widget.MMNeat7extView";
+    static final String CLS_RENDERER_3220 = "com.tencent.mm.ui.chatting.viewitems.un";
+    static final String CLS_RENDER_ITEM_3220 = "qm5.d";
 
-    private static final String[] REVOKE_PHRASES = {
-            "\u64a4\u56de\u4e86\u4e00\u6761\u6d88\u606f",
-            "\u64a4\u56de\u4e00\u6761\u6d88\u606f",
-            "\u64a4\u56de"
-    };
+    static final class VersionSpec {
+        final String versionName;
+        final long versionCode;
+        final String consumerClass;
+        final String revokeMethodName;
+        final String envelopeClass;
+        final String messageStorageClass;
+        final String findMethodName;
+        final String insertMethodName;
+        final String messageClass;
+        final String pluginFactoryClass;
+        final String pluginC4Class;
+        final String storageGetterMethod;
+        final String isSendMethod;
+        final String setTalkerMethod;
+        final String setContentMethod;
+        final String setCreateTimeMethod;
+        final String setTypeMethod;
+        final String setIsSendMethod;
+        final String setStatusMethod;
+        final String setReservedMethod;
+        final String getContentMethod;
+        final String getTalkerMethod;
+        final String getReservedMethod;
+        final int locatorMode;
+
+        VersionSpec(String versionName, long versionCode,
+                    String consumerClass, String revokeMethodName, String envelopeClass,
+                    String messageStorageClass, String findMethodName, String insertMethodName,
+                    String messageClass, String pluginFactoryClass, String pluginC4Class,
+                    String storageGetterMethod, String isSendMethod,
+                    String setTalkerMethod, String setContentMethod, String setCreateTimeMethod,
+                    String setTypeMethod, String setIsSendMethod, String setStatusMethod,
+                    String setReservedMethod, String getContentMethod, String getTalkerMethod,
+                    String getReservedMethod, int locatorMode) {
+            this.versionName = versionName;
+            this.versionCode = versionCode;
+            this.consumerClass = consumerClass;
+            this.revokeMethodName = revokeMethodName;
+            this.envelopeClass = envelopeClass;
+            this.messageStorageClass = messageStorageClass;
+            this.findMethodName = findMethodName;
+            this.insertMethodName = insertMethodName;
+            this.messageClass = messageClass;
+            this.pluginFactoryClass = pluginFactoryClass;
+            this.pluginC4Class = pluginC4Class;
+            this.storageGetterMethod = storageGetterMethod;
+            this.isSendMethod = isSendMethod;
+            this.setTalkerMethod = setTalkerMethod;
+            this.setContentMethod = setContentMethod;
+            this.setCreateTimeMethod = setCreateTimeMethod;
+            this.setTypeMethod = setTypeMethod;
+            this.setIsSendMethod = setIsSendMethod;
+            this.setStatusMethod = setStatusMethod;
+            this.setReservedMethod = setReservedMethod;
+            this.getContentMethod = getContentMethod;
+            this.getTalkerMethod = getTalkerMethod;
+            this.getReservedMethod = getReservedMethod;
+            this.locatorMode = locatorMode;
+        }
+    }
+
+    static final VersionSpec V3220 = new VersionSpec(
+            "8.0.80", 3220L,
+            "w41.u", "c", "com.tencent.mm.modelbase.p0",
+            "com.tencent.mm.storage.g9", "U3", "Zb", "com.tencent.mm.storage.f9",
+            "zp0.j1", "gp3.c4", "Pj",
+            "A0", "t1", "a1", "d1", "setType", "j1", "s1", "q1", "j", "O0", "H0",
+            LOCATOR_RENDERER);
+
+    static final VersionSpec V3240 = new VersionSpec(
+            "8.0.81", 3240L,
+            "o61.u", "d", "com.tencent.mm.modelbase.p0",
+            "com.tencent.mm.storage.j9", "S3", "Dc", "com.tencent.mm.storage.i9",
+            "jr0.i1", "gt3.c4", "ik",
+            "C0", "r1", "Y0", "a1", "setType", "i1", "q1", "o1", "j", "N0", "K0",
+            LOCATOR_NEAT);
+
+    static final VersionSpec[] SUPPORTED_VERSIONS = {V3220, V3240};
+
+    static VersionSpec findVersionSpec(String versionName, long versionCode) {
+        if (versionName == null) return null;
+        for (VersionSpec spec : SUPPORTED_VERSIONS) {
+            if (spec.versionCode == versionCode && spec.versionName.equals(versionName)) return spec;
+        }
+        return null;
+    }
+
+    static String supportedVersionsSummary() {
+        StringBuilder b = new StringBuilder();
+        for (VersionSpec s : SUPPORTED_VERSIONS) {
+            if (b.length() > 0) b.append(" / ");
+            b.append(s.versionName).append(" (").append(s.versionCode).append(')');
+        }
+        return b.toString();
+    }
 
     private final AtomicBoolean runtimeHooksArmed = new AtomicBoolean(false);
     private boolean businessHooksInstalled;
     private final Map<String, Boolean> noticeScheduled = boundedSet();
+    private final ThreadLocal<Boolean> inNeatDecoration = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private volatile boolean mainProcess;
     private volatile ReflectionCache cache;
@@ -100,7 +172,7 @@ public final class X1mAntiRecall extends XposedModule {
         mainProcess = TARGET_PACKAGE.equals(param.getProcessName());
         if (!mainProcess) return;
         info("module loaded; framework=" + getFrameworkName() + ' ' + getFrameworkVersion()
-                + " api=" + getApiVersion());
+                + " api=" + getApiVersion() + " supports=" + supportedVersionsSummary());
     }
 
     @Override
@@ -132,9 +204,6 @@ public final class X1mAntiRecall extends XposedModule {
             failure("failed to arm Application.attach", error);
         }
         try {
-            // CN 3220 with Tinker hot patches: Application.getClassLoader() becomes the
-            // DelegateLastClassLoader carrying tinker_classN.apk only after attach/onCreate.
-            // Bind to the real host Context loader instead of the early base-APK loader.
             Method appCreate = Instrumentation.class.getDeclaredMethod(
                     "callApplicationOnCreate", Application.class);
             appCreate.setAccessible(true);
@@ -204,14 +273,14 @@ public final class X1mAntiRecall extends XposedModule {
             long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? info.getLongVersionCode() : info.versionCode;
             info("WeChat " + info.versionName + " (" + versionCode + ") detected");
-            if (!SUPPORTED_VERSION_NAME.equals(info.versionName)
-                    || versionCode != SUPPORTED_VERSION_CODE) {
+            VersionSpec spec = findVersionSpec(info.versionName, versionCode);
+            if (spec == null) {
                 info("unsupported version; business hooks NOT installed (supports only "
-                        + SUPPORTED_VERSION_NAME + " / " + SUPPORTED_VERSION_CODE + ")");
+                        + supportedVersionsSummary() + ")");
                 return;
             }
 
-            ReflectionCache resolved = ReflectionCache.resolve(loader);
+            ReflectionCache resolved = ReflectionCache.resolve(loader, spec);
             cache = resolved;
             mainHandler = new Handler(Looper.getMainLooper());
             hook(resolved.revokeMethod)
@@ -219,12 +288,23 @@ public final class X1mAntiRecall extends XposedModule {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .setId("x1m-antirecall.revoke")
                     .intercept(this::onRevoke);
-            if (resolved.rendererMethod != null) {
+
+            if (spec.locatorMode == LOCATOR_RENDERER && resolved.rendererMethod != null) {
                 hook(resolved.rendererMethod)
                         .setPriority(10_000)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .setId("x1m-antirecall.system-renderer")
                         .intercept(this::onRenderSystemMessage);
+            }
+            if (spec.locatorMode == LOCATOR_NEAT && resolved.neatSetters != null) {
+                int index = 0;
+                for (Method setter : resolved.neatSetters) {
+                    hook(setter)
+                            .setPriority(10_000)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("x1m-antirecall.neat-setter-" + (index++))
+                            .intercept(this::onNeatTextSet);
+                }
             }
             if (resolved.spanOnClick != null) {
                 hook(resolved.spanOnClick)
@@ -234,13 +314,17 @@ public final class X1mAntiRecall extends XposedModule {
                         .intercept(this::onSpanClick);
             }
             businessHooksInstalled = true;
+            boolean locatorReady = resolved.spanOnClick != null
+                    && (spec.locatorMode == LOCATOR_NEAT ? resolved.neatSetters != null && !resolved.neatSetters.isEmpty()
+                    : resolved.rendererMethod != null);
             info("HOOKS INSTALLED for WeChat " + info.versionName + " (" + versionCode + "): "
                     + resolved.revokeMethod.getDeclaringClass().getName() + '#'
                     + resolved.revokeMethod.getName() + " stage=" + stage
                     + " early=" + loaderId(early) + " runtime=" + loaderId(loader)
                     + " targetClassLoader=" + loaderId(
                             resolved.revokeMethod.getDeclaringClass().getClassLoader())
-                    + " locator=" + (resolved.rendererMethod != null && resolved.spanOnClick != null)
+                    + " locator=" + locatorReady
+                    + " locatorMode=" + (spec.locatorMode == LOCATOR_NEAT ? "neat" : "renderer")
                     + (resolved.locatorError == null ? "" : " locatorError=" + resolved.locatorError));
             try {
                 getRemotePreferences(RecallConfig.GROUP_CONFIG);
@@ -348,13 +432,18 @@ public final class X1mAntiRecall extends XposedModule {
                 }
             }
 
-            // Original message is incoming and still intact. Skip w41.u.c's destructive rewrite.
             info("INCOMING RECALL BLOCKED localId=" + localId + " type=" + type
                     + "; original preserved; noticeEnabled=" + noticeEnabled
                     + " notice=\"" + noticeText + "\"");
             if (!noticeEnabled) {
                 appendHistorySafe(record);
                 return null;
+            }
+            final String storedNotice;
+            if (c.spec.locatorMode == LOCATOR_NEAT) {
+                storedNotice = LocatorCodec.encode(noticeText, talker, localId);
+            } else {
+                storedNotice = noticeText;
             }
             final String fTalker = talker;
             final long fLocalId = localId;
@@ -363,7 +452,8 @@ public final class X1mAntiRecall extends XposedModule {
             handler.postDelayed(() -> {
                 boolean ok = false;
                 try {
-                    ok = insertNotice(c, store, fTalker, fLocalId, fCreateTime, noticeText, key);
+                    ok = insertNotice(c, store, fTalker, fLocalId, fCreateTime, storedNotice,
+                            noticeText, key);
                 } catch (Throwable error) {
                     failure("notice insertion failed", error);
                 }
@@ -378,30 +468,29 @@ public final class X1mAntiRecall extends XposedModule {
     }
 
     private boolean insertNotice(ReflectionCache c, Object store, String talker, long localId,
-                                 long originalCreateTime, String noticeText, String key)
-            throws Throwable {
+                                 long originalCreateTime, String storedNotice, String visibleNotice,
+                                 String key) throws Throwable {
         Object marker = c.messageConstructor.newInstance();
         invoke(c.setTalker, marker, talker);
-        invoke(c.setContent, marker, noticeText);
+        invoke(c.setContent, marker, storedNotice);
         invoke(c.setType, marker, NOTICE_TYPE);
         invoke(c.setCreateTime, marker,
                 Math.max(System.currentTimeMillis(), originalCreateTime + 1));
         invoke(c.setIsSend, marker, 0);
         invoke(c.setStatus, marker, 6);
-        invoke(c.setReserved, marker, "x1m-antirecall://locate?localId=" + localId);
+        invoke(c.setReserved, marker, RecallConfig.LOCATOR_PREFIX + localId);
         long insertedId = ((Number) invoke(c.insertMessage, store, marker)).longValue();
         if (insertedId > 0) {
             info("NOTICE INSERTED id=" + insertedId + " for original localId=" + localId
-                    + " text=" + noticeText);
+                    + " text=" + visibleNotice);
             return true;
-        } else {
-            synchronized (noticeScheduled) {
-                noticeScheduled.remove(key);
-            }
-            info("notice insert returned " + insertedId + " for localId=" + localId
-                    + "; original message still preserved");
-            return false;
         }
+        synchronized (noticeScheduled) {
+            noticeScheduled.remove(key);
+        }
+        info("notice insert returned " + insertedId + " for localId=" + localId
+                + "; original message still preserved");
+        return false;
     }
 
     private void appendHistorySafe(RecallRecord record) {
@@ -417,7 +506,8 @@ public final class X1mAntiRecall extends XposedModule {
         }
     }
 
-    /** After WeChat renders a system (type=10000) row, make "一条消息" a native clickable locator. */
+    // ----------------------------------------------------------------- 3220 renderer locator
+
     private Object onRenderSystemMessage(XposedInterface.Chain chain) throws Throwable {
         Object result = chain.proceed();
         try {
@@ -437,21 +527,9 @@ public final class X1mAntiRecall extends XposedModule {
             long originalId = parseLocatorId(reservedObj == null ? null : String.valueOf(reservedObj));
             if (originalId <= 0) return result;
             String talker = (String) invoke(c.getTalker, message);
-            Object span = c.spanConstructor.newInstance();
-            invoke(c.spanSetColorConfig, span, 1);
-            invoke(c.spanSetTextBold, span, true);
-            invoke(c.spanSetTag, span, new LocatorTarget(talker, originalId));
-            SpannableString styled = new SpannableString(text);
-            styled.setSpan(span, start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             Object tvObj = c.getHolderTextView(chain.getArg(0));
             if (!(tvObj instanceof View)) return result;
-            try {
-                invoke(c.spanSetContext, span, ((View) tvObj).getContext());
-            } catch (Throwable ignored) {
-            }
-            c.setNeatText(tvObj, styled);
-            ((View) tvObj).setClickable(true);
-            ((View) tvObj).invalidate();
+            decorateTextView(c, tvObj, text, start, new LocatorTarget(talker, originalId));
             long markerId = ((Number) invoke(c.getMsgId, message)).longValue();
             info("locator span applied markerLocalId=" + markerId + " targetLocalId=" + originalId
                     + " start=" + start + " len=" + text.length());
@@ -459,6 +537,60 @@ public final class X1mAntiRecall extends XposedModule {
             failure("system marker renderer failed", error);
         }
         return result;
+    }
+
+    // ----------------------------------------------------------------- 3240 NeatTextView locator
+
+    private Object onNeatTextSet(XposedInterface.Chain chain) throws Throwable {
+        Object result = chain.proceed();
+        try {
+            if (Boolean.TRUE.equals(inNeatDecoration.get())) return result;
+            Object arg = chain.getArg(0);
+            if (!(arg instanceof CharSequence)) return result;
+            String raw = arg.toString();
+            LocatorCodec.Decoded decoded = LocatorCodec.decode(raw);
+            if (decoded == null) return result;
+            ReflectionCache c = cache;
+            Object view = chain.getThisObject();
+            if (c == null || !(view instanceof View)) return result;
+            inNeatDecoration.set(Boolean.TRUE);
+            try {
+                int start = decoded.visible.lastIndexOf(RecallConfig.CLICK_TEXT);
+                if (start >= 0) {
+                    decorateTextView(c, view, decoded.visible, start,
+                            new LocatorTarget(decoded.talker, decoded.localId));
+                    info("locator span applied via NeatTextView targetLocalId=" + decoded.localId
+                            + " view=" + view.getClass().getName() + " start=" + start
+                            + " len=" + decoded.visible.length());
+                } else {
+                    c.setNeatText(view, decoded.visible);
+                    info("locator marker stripped (no clickable phrase) targetLocalId=" + decoded.localId
+                            + " view=" + view.getClass().getName());
+                }
+            } finally {
+                inNeatDecoration.set(Boolean.FALSE);
+            }
+        } catch (Throwable error) {
+            failure("neat locator decoration failed", error);
+        }
+        return result;
+    }
+
+    private void decorateTextView(ReflectionCache c, Object tvObj, String text, int start,
+                                  LocatorTarget target) throws Throwable {
+        Object span = c.spanConstructor.newInstance();
+        invoke(c.spanSetColorConfig, span, 1);
+        invoke(c.spanSetTextBold, span, true);
+        invoke(c.spanSetTag, span, target);
+        SpannableString styled = new SpannableString(text);
+        styled.setSpan(span, start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        try {
+            invoke(c.spanSetContext, span, ((View) tvObj).getContext());
+        } catch (Throwable ignored) {
+        }
+        c.setNeatText(tvObj, styled);
+        ((View) tvObj).setClickable(true);
+        ((View) tvObj).invalidate();
     }
 
     private Object onSpanClick(XposedInterface.Chain chain) throws Throwable {
@@ -505,21 +637,20 @@ public final class X1mAntiRecall extends XposedModule {
         }
     }
 
-    /**
-     * w41.u.c reads its store through the plugin locator:
-     * ((com.tencent.mm.plugin.messenger.foundation.h2) j1.v(c4.class)).Pj() -> g9
-     */
+    // ----------------------------------------------------------------- helpers
+
     private Object resolveStorage(ReflectionCache c) throws Throwable {
         Object value = storage;
         if (value != null) return value;
         synchronized (this) {
             if (storage != null) return storage;
             Object h2 = invoke(c.pluginGetInstance, null, c.pluginC4Class);
-            Object g9 = invoke(findMethod(h2.getClass(), M_H2_GET_STORAGE), h2);
-            if (g9 == null) throw new IllegalStateException("Pj() returned null");
-            storage = g9;
-            info("storage resolved: " + g9.getClass().getName());
-            return g9;
+            Object store = invoke(findMethod(h2.getClass(), c.spec.storageGetterMethod), h2);
+            if (store == null) throw new IllegalStateException("storage getter returned null");
+            storage = store;
+            info("storage resolved: " + store.getClass().getName()
+                    + " via " + c.spec.storageGetterMethod + "()");
+            return store;
         }
     }
 
@@ -536,20 +667,6 @@ public final class X1mAntiRecall extends XposedModule {
 
     private static boolean isNativeRecallType(int type) {
         return type == 268445456 || type == 268445458 || type == 285222674;
-    }
-
-    private static String buildRecallNotice(String nativeReplacement) {
-        if (nativeReplacement == null || nativeReplacement.isEmpty()) {
-            return "\u5bf9\u65b9\u5c1d\u8bd5\u64a4\u56de\u4e00\u6761\u6d88\u606f";
-        }
-        for (String phrase : REVOKE_PHRASES) {
-            int index = nativeReplacement.indexOf(phrase);
-            if (index >= 0) {
-                return nativeReplacement.substring(0, index)
-                        + "\u5c1d\u8bd5\u64a4\u56de\u4e00\u6761\u6d88\u606f";
-            }
-        }
-        return "\u5bf9\u65b9\u5c1d\u8bd5\u64a4\u56de\u4e00\u6761\u6d88\u606f";
     }
 
     private void info(String message) {
@@ -581,19 +698,6 @@ public final class X1mAntiRecall extends XposedModule {
         throw new NoSuchMethodException(type.getName() + '#' + name);
     }
 
-    private static Method findMethodByArity(Class<?> type, String name, int arity)
-            throws NoSuchMethodException {
-        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            for (Method m : current.getDeclaredMethods()) {
-                if (m.getName().equals(name) && m.getParameterCount() == arity) {
-                    m.setAccessible(true);
-                    return m;
-                }
-            }
-        }
-        throw new NoSuchMethodException(type.getName() + '#' + name + '/' + arity);
-    }
-
     private static Map<String, Boolean> boundedSet() {
         return new LinkedHashMap<String, Boolean>() {
             @Override
@@ -609,6 +713,7 @@ public final class X1mAntiRecall extends XposedModule {
     }
 
     private static final class ReflectionCache {
+        final VersionSpec spec;
         final Method pluginGetInstance;
         final Class<?> pluginC4Class;
         final Constructor<?> messageConstructor;
@@ -631,6 +736,7 @@ public final class X1mAntiRecall extends XposedModule {
         final Method getReserved;
 
         Method rendererMethod;
+        List<Method> neatSetters;
         Method spanOnClick;
         Method spanGetTag;
         Method spanSetColorConfig;
@@ -650,48 +756,46 @@ public final class X1mAntiRecall extends XposedModule {
         volatile Method holderTextSetter;
         String locatorError;
 
-        private ReflectionCache(ClassLoader loader) throws Exception {
-            Class<?> messageClass = Class.forName(CLS_MESSAGE, false, loader);
-            Class<?> storageClass = Class.forName(CLS_STORAGE, false, loader);
-            Class<?> consumerClass = Class.forName(CLS_CONSUMER, false, loader);
-            Class<?> envelopeClass = Class.forName(CLS_ENVELOPE, false, loader);
-            pluginC4Class = Class.forName(CLS_PLUGIN_C4, false, loader);
-            Class<?> pluginFactoryClass = Class.forName(CLS_PLUGIN_FACTORY, false, loader);
+        private ReflectionCache(ClassLoader loader, VersionSpec spec) throws Exception {
+            this.spec = spec;
+            Class<?> messageClass = Class.forName(spec.messageClass, false, loader);
+            Class<?> storageClass = Class.forName(spec.messageStorageClass, false, loader);
+            Class<?> consumerClass = Class.forName(spec.consumerClass, false, loader);
+            Class<?> envelopeClass = Class.forName(spec.envelopeClass, false, loader);
+            pluginC4Class = Class.forName(spec.pluginC4Class, false, loader);
+            Class<?> pluginFactoryClass = Class.forName(spec.pluginFactoryClass, false, loader);
             pluginGetInstance = findMethod(pluginFactoryClass, "v", Class.class);
 
             messageConstructor = messageClass.getDeclaredConstructor();
             messageConstructor.setAccessible(true);
-
-            findMessage = findMethod(storageClass, M_FIND, String.class, long.class);
+            findMessage = findMethod(storageClass, spec.findMethodName, String.class, long.class);
             if (!messageClass.isAssignableFrom(findMessage.getReturnType())) {
-                throw new NoSuchMethodException("U3 return type " + findMessage.getReturnType());
+                throw new NoSuchMethodException(spec.findMethodName + " return type " + findMessage.getReturnType());
             }
-            insertMessage = findMethod(storageClass, M_INSERT, messageClass);
+            insertMessage = findMethod(storageClass, spec.insertMethodName, messageClass);
             if (insertMessage.getReturnType() != long.class) {
-                throw new NoSuchMethodException("Zb return type " + insertMessage.getReturnType());
+                throw new NoSuchMethodException(spec.insertMethodName + " return type " + insertMessage.getReturnType());
             }
-
-            revokeMethod = findMethodByExactSignature(consumerClass, M_REVOKE, envelopeClass);
-            isSend = findMethod(messageClass, M_IS_SEND);
+            revokeMethod = findMethodByExactSignature(consumerClass, spec.revokeMethodName, envelopeClass);
+            isSend = findMethod(messageClass, spec.isSendMethod);
             if (isSend.getReturnType() != int.class) {
-                throw new NoSuchMethodException("A0 return type " + isSend.getReturnType());
+                throw new NoSuchMethodException(spec.isSendMethod + " return type " + isSend.getReturnType());
             }
             getType = findMethod(messageClass, "getType");
             getMsgId = findMethod(messageClass, "getMsgId");
             getCreateTime = findMethod(messageClass, "getCreateTime");
-            setTalker = findMethod(messageClass, M_SET_TALKER, String.class);
-            setContent = findMethod(messageClass, M_SET_CONTENT, String.class);
-            setType = findMethod(messageClass, M_SET_TYPE, int.class);
-            setCreateTime = findMethod(messageClass, M_SET_CREATE_TIME, long.class);
-            setIsSend = findMethod(messageClass, M_SET_IS_SEND, int.class);
-            setStatus = findMethod(messageClass, M_SET_STATUS, int.class);
-            setReserved = findMethod(messageClass, M_SET_RESERVED, String.class);
-            getContent = findMethod(messageClass, "j");
-            getTalker = findMethod(messageClass, "O0");
-            getReserved = findMethod(messageClass, "H0");
+            setTalker = findMethod(messageClass, spec.setTalkerMethod, String.class);
+            setContent = findMethod(messageClass, spec.setContentMethod, String.class);
+            setType = findMethod(messageClass, spec.setTypeMethod, int.class);
+            setCreateTime = findMethod(messageClass, spec.setCreateTimeMethod, long.class);
+            setIsSend = findMethod(messageClass, spec.setIsSendMethod, int.class);
+            setStatus = findMethod(messageClass, spec.setStatusMethod, int.class);
+            setReserved = findMethod(messageClass, spec.setReservedMethod, String.class);
+            getContent = findMethod(messageClass, spec.getContentMethod);
+            getTalker = findMethod(messageClass, spec.getTalkerMethod);
+            getReserved = findMethod(messageClass, spec.getReservedMethod);
 
             try {
-                Class<?> rendererClass = Class.forName(CLS_RENDERER, false, loader);
                 Class<?> spanClass = Class.forName(CLS_SPAN, false, loader);
                 Class<?> eventClass = Class.forName(CLS_EVENT, false, loader);
                 spanConstructor = spanClass.getDeclaredConstructor();
@@ -703,15 +807,6 @@ public final class X1mAntiRecall extends XposedModule {
                 spanSetTag = findMethod(spanClass, "setTag", Object.class);
                 spanSetContext = findMethod(spanClass, "setContext", Context.class);
 
-                Method render = findRendererMethod(rendererClass, M_RENDERER, CLS_RENDER_ITEM);
-                Field carrier = findField(render.getParameterTypes()[3], "d");
-                Field message = findField(carrier.getType(), "b");
-                if (!messageClass.isAssignableFrom(message.getType())) {
-                    throw new NoSuchFieldException("renderer message field type " + message.getType());
-                }
-                rendererPayloadField = carrier;
-                rendererMessageField = message;
-
                 eventConstructor = eventClass.getDeclaredConstructor();
                 eventConstructor.setAccessible(true);
                 eventPayloadField = findField(eventClass, "g");
@@ -719,16 +814,47 @@ public final class X1mAntiRecall extends XposedModule {
                 payloadMsgTalkerField = findField(eventPayloadField.getType(), "c");
                 payloadLocalIdField = findField(eventPayloadField.getType(), "b");
                 eventPublish = findMethod(eventClass, "e");
-                rendererMethod = render;
+
+                if (spec.locatorMode == LOCATOR_RENDERER) {
+                    Class<?> rendererClass = Class.forName(CLS_RENDERER_3220, false, loader);
+                    Method render = findRendererMethod(rendererClass, "a", CLS_RENDER_ITEM_3220);
+                    Field carrier = findField(render.getParameterTypes()[3], "d");
+                    Field message = findField(carrier.getType(), "b");
+                    if (!messageClass.isAssignableFrom(message.getType())) {
+                        throw new NoSuchFieldException("renderer message field type " + message.getType());
+                    }
+                    rendererPayloadField = carrier;
+                    rendererMessageField = message;
+                    rendererMethod = render;
+                } else {
+                    Class<?> neatClass = Class.forName(CLS_NEAT, false, loader);
+                    List<Method> setters = new ArrayList<>();
+                    for (Method m : neatClass.getDeclaredMethods()) {
+                        Class<?>[] p = m.getParameterTypes();
+                        if (m.getName().equals("b") && p.length == 1
+                                && CharSequence.class.isAssignableFrom(p[0])) {
+                            m.setAccessible(true);
+                            setters.add(m);
+                        } else if (m.getName().equals("c") && p.length == 3
+                                && CharSequence.class.isAssignableFrom(p[0])
+                                && p[1] == TextView.BufferType.class) {
+                            m.setAccessible(true);
+                            setters.add(m);
+                        }
+                    }
+                    if (setters.isEmpty()) throw new NoSuchMethodException("MMNeat7extView b/c setters not found");
+                    neatSetters = setters;
+                }
             } catch (Throwable error) {
                 locatorError = error.getClass().getSimpleName() + ": " + error.getMessage();
                 rendererMethod = null;
+                neatSetters = null;
                 spanOnClick = null;
             }
         }
 
-        static ReflectionCache resolve(ClassLoader loader) throws Exception {
-            return new ReflectionCache(loader);
+        static ReflectionCache resolve(ClassLoader loader, VersionSpec spec) throws Exception {
+            return new ReflectionCache(loader, spec);
         }
 
         Object getHolderTextView(Object rowHolder) throws Exception {
@@ -826,11 +952,10 @@ public final class X1mAntiRecall extends XposedModule {
                         && p[2] == envelopeClass
                         && p[3] == String.class
                         && p[4] == String.class
-                        && p[5] == String.class) {
-                    if (name.equals(candidate.getName())) {
-                        if (match != null) throw new NoSuchMethodException("ambiguous revoke method");
-                        match = candidate;
-                    }
+                        && p[5] == String.class
+                        && name.equals(candidate.getName())) {
+                    if (match != null) throw new NoSuchMethodException("ambiguous revoke method");
+                    match = candidate;
                 }
             }
             if (match == null) throw new NoSuchMethodException(type.getName() + " revoke handler");

@@ -2,9 +2,14 @@
 
 一个纯本地、无联网权限的 LSPosed 微信增强模块：**防撤回 + 撤回博物馆 + 撤回排行榜 + 撤回理由生成器**。
 
-> 仅适配 **微信 8.0.80（versionCode 3220，国内版 / 官网包）**。其他版本不会安装业务 Hook，不会修改微信行为。
+> 适配 **微信 8.0.80（versionCode 3220）与 8.0.81（versionCode 3240）国内版 / 官网包**。其他版本不会安装业务 Hook，不会修改微信行为。
 
-## v1.3.0 功能
+## v1.3.1 功能
+
+### v1.3.1 新增：微信 8.0.81（3240）适配
+- 新增 8.0.81 精确映射：`o61.u#d` 撤回入口、`g9 → j9` 存储（`S3` 查询 / `Dc` 插入）、`f9 → i9` 消息实体、`ik()` 存储 getter。
+- 8.0.81 的系统提示定位改为 **渲染器无关方案**：在提示文本末尾追加不可见零宽定位后缀（`LocatorCodec`，U+200B/U+200C 编码 talker + localId），Hook `com.tencent.mm.ui.widget.MMNeat7extView` 的 `b(CharSequence)` / `c(CharSequence, BufferType, Boolean)`，解码后把“一条消息”替换为带标签的 `z0` 原生可点击 Span；点击仍走 `ScrollChattingUIConversationListEvent`。
+- 版本路由表 `SUPPORTED_VERSIONS` 同时保留 8.0.80（3220）与 8.0.81（3240），其他版本不安装 Hook。
 
 ### 防撤回（核心）
 - 对方撤回消息时拦截微信的本地改写，原消息保留在原位
@@ -40,7 +45,7 @@
 
 ## 已验证环境
 
-v1.1.0 的核心防撤回路径已在真机验证；v1.3.0 的界面、历史、排行榜、理由与可点击定位为在此基础上按工单实现，构建与纯 Java 单测已通过，详细真机回归记录见仓库 Issue / Release。
+v1.1.0 的核心防撤回路径已在真机验证；v1.3.0 新增界面/历史/排行榜/理由/3220 可点击定位；v1.3.1 新增 8.0.81（3240）映射与 NeatTextView 定位路径。v1.3.0 / v1.3.1 的构建与纯 Java 单测已通过；由于构建时手机未连接 ADB，v1.3.x 的真机回归记录待补（见仓库 Issue / Release）。
 
 | 项目 | 版本 |
 | --- | --- |
@@ -48,7 +53,7 @@ v1.1.0 的核心防撤回路径已在真机验证；v1.3.0 的界面、历史、
 | 系统 | Android 17 / HyperOS |
 | Root | Magisk 31.1 |
 | 框架 | LSPosed 2.1.1 (7790)，libxposed Modern API 102 |
-| 微信 | 8.0.80（versionCode 3220，国内版，带 Tinker 热补丁） |
+| 微信 | 8.0.80（3220，国内版）已真机验证；8.0.81（3240，官网包）已完成映射静态核对与构建，待真机回归 |
 | 共存模块 | MaskWechat、WeChatTablet 同时启用时正常 |
 
 v1.1.0 真机核心日志（节选）：
@@ -64,7 +69,7 @@ NOTICE INSERTED id=... for original localId=...
 
 ## 安装
 
-1. 下载 [`releases/X1mAntiRecall-1.3.0.apk`](releases/X1mAntiRecall-1.3.0.apk) 并安装到手机。
+1. 下载 [`releases/X1mAntiRecall-1.3.1.apk`](releases/X1mAntiRecall-1.3.1.apk) 并安装到手机。
 2. 打开 LSPosed 管理器 → 模块 → 启用 **X1m 微信防撤回**（更新安装后如显示未启用请重新勾选）。
 3. 作用域勾选 **微信**（`com.tencent.mm`，模块声明静态作用域，默认已选）。
 4. 强制停止微信后重新打开。
@@ -84,7 +89,9 @@ adb shell am start -n com.x1m.wxantirecall/.MainActivity
 - **排行榜**：选择本周/本月/本年/全部；查看汇总与 Top 10；生成“撤回之王”海报，可勾选是否显示真实昵称。
 - 提醒：海报默认脱敏只是默认保护；勾选“包含原文/昵称”并确认后，导出的 PNG 会包含真实内容，请谨慎分享。
 
-## 工作原理（微信 8.0.80 / 3220 国内版 + Tinker 运行时）
+## 工作原理（国内版 + Tinker 运行时）
+
+### 8.0.80 / 3220 映射
 
 | 用途 | 目标（Tinker 运行时类） |
 | --- | --- |
@@ -100,14 +107,33 @@ adb shell am start -n com.x1m.wxantirecall/.MainActivity
 | 原生可点击 Span | `com.tencent.mm.pluginsdk.ui.span.z0`（`onClick(View)` / `getTag()` / `setTag(Object)` / `setColorConfig(int)` / `setTextBold(boolean)` / `setContext(Context)`） |
 | 定位事件 | `com.tencent.mm.autogen.events.ScrollChattingUIConversationListEvent`，字段 `g` → `im.lt`（`a` talker、`b` localId、`c` msgTalker），发布方法 `e()` |
 
-流程：
+### 8.0.81 / 3240 映射
+
+| 用途 | 目标（官方 8.0.81 / 3240 dex，已核对） |
+| --- | --- |
+| 撤回处理入口 | `o61.u#d(String, long, com.tencent.mm.modelbase.p0, String, String, String)` |
+| 插件/存储 getter | `jr0.i1#v(Class)` → `com.tencent.mm.plugin.messenger.foundation.h2#ik()` → `it3.m0`（运行时为 `com.tencent.mm.storage.j9`） |
+| 消息存储 | `com.tencent.mm.storage.j9` |
+| 按 talker + serverId 查原消息 | `j9#S3(String, long) -> i9`（不存在时返回空对象，`getMsgId()==0`） |
+| 插入本地提示消息 | `j9#Dc(i9) -> long`（内部调用 `Ec(i9,false,true)`；失败时记录 `MsgInfo processAddMsg insert db error`） |
+| 消息实体 | `com.tencent.mm.storage.i9`（继承 `oz0.q3` → `tm.d8`） |
+| 是否自己发送 | `tm.d8#C0() -> int`（`field_isSend`） |
+| 消息读取 | `i9#j()` 内容、`tm.d8#N0()` talker、`i9#K0()` reserved、`getMsgId()`、`i9#getType()`、`i9#getCreateTime()` |
+| 消息写入 | `tm.d8#r1(String)` talker、`i9#Y0(String)` 内容、`tm.d8#a1(long)` createTime、`tm.d8#setType(int)`、`tm.d8#i1(int)` isSend、`i9#q1(int)` status、`i9#o1(String)` reserved |
+| 原生可点击 Span | `com.tencent.mm.pluginsdk.ui.span.z0`（方法同 3220：`onClick(View)` / `getTag()` / `setTag(Object)` / `setColorConfig(int)` / `setTextBold(boolean)` / `setContext(Context)`） |
+| 系统文本控件 | `com.tencent.mm.ui.widget.MMNeat7extView`（继承 `com.tencent.neattextview.textview.view.NeatTextView`，提供 `b(CharSequence)`、`c(CharSequence, BufferType, Boolean)`） |
+| 定位事件 | `ScrollChattingUIConversationListEvent`，字段 `g` → `qm.pt`（`a` talker、`b` localId、`c` msgTalker），发布方法 `e()` |
+
+8.0.81 不再依赖系统提示渲染器类名：拦截 `MMNeat7extView` 的 `b/c` 文本设置方法，识别末尾的零宽编码定位后缀并改写为带原生 Span 的 `SpannableString`。定位后缀不显示在聊天界面；若自定义模板不含“一条消息”，则只剥离后缀、不附加可点击 Span。
+
+流程（以 3220 为例；3240 将 `w41.u/g9/f9` 替换为 `o61.u/j9/i9`，并在第 6 步走 NeatTextView 路径）：
 
 1. Hook `w41.u#c`，在微信改写原消息之前读取存储中的原始行。
 2. 若 `isSend != 0`、替换文案是“你撤回…”或原消息已是撤回类型，直接 `proceed()`，交还微信原流程。
 3. 否则说明是对方发来的消息被撤回：跳过 `w41.u#c` 的破坏性改写，返回空值，原消息不动。
 4. 读取远程配置组装提示；800 ms 后构造一条 `type=10000` 的 `f9` 系统消息并写入消息库，`reserved` 字段写入 `x1m-antirecall://locate?localId=<原消息本地ID>`。
 5. 写入成功后把记录追加到本地撤回历史并打印 `HISTORY APPENDED`；提示关闭时也会记录历史（`noticeOk=false`）。
-6. 渲染 `type=10000` 系统消息时，Hook `un#a` 在 `proceed()` 之后把文本替换为 `SpannableString`，为最后一个“一条消息”附加带 `LocatorTarget` tag 的 `z0` span。点击时 `z0#onClick` 被拦截，发布原生 `ScrollChattingUIConversationListEvent` 定位到原消息 localId。
+6. 渲染 `type=10000` 系统消息时：3220 Hook `un#a` 在 `proceed()` 之后把文本替换为 `SpannableString`；3240 Hook `MMNeat7extView.b/c`，从零宽后缀解码 talker/localId 后同样替换为带 `z0` span 的 `SpannableString`。为最后一个“一条消息”附加带 `LocatorTarget` tag 的 span；点击时 `z0#onClick` 被拦截，发布原生 `ScrollChattingUIConversationListEvent` 定位到原消息 localId。
 
 ### Tinker 热更新适配
 
@@ -131,7 +157,8 @@ AndroidManifest.xml
 build.ps1
 res/                                  # 模块图标、名称、深色主题
 src/main/java/com/x1m/wxantirecall/
-  X1mAntiRecall.java                  # Hook 入口：运行时 ClassLoader、防撤回、提示、定位、历史写入
+  X1mAntiRecall.java                  # Hook 入口：版本路由、运行时 ClassLoader、防撤回、提示、定位、历史写入
+  LocatorCodec.java                   # 3240 零宽定位后缀编解码（纯 Java，可单测）
   MainActivity.java                   # 设置 / 博物馆 / 排行榜 三页 UI
   ModuleApp.java                      # 模块进程：连接 LSPosed 服务，读取最新远程配置
   RecallConfig.java                   # 配置键、提示模板渲染、发送者名提取
@@ -143,9 +170,9 @@ src/main/java/com/x1m/wxantirecall/
 src/main/java/io/github/libxposed/service/
   RemotePrefsRefresher.java           # 请求最新远程偏好快照的桥接类
 src/main/resources/META-INF/xposed/   # java_init.list / module.prop / scope.list
-tests/                                # 纯 JDK 单元测试（FunStats / ExcuseGenerator）
+tests/                                # 纯 JDK 单元测试（FunStats / ExcuseGenerator / LocatorCodec）
 tools/run-tests.ps1
-releases/X1mAntiRecall-1.3.0.apk
+releases/X1mAntiRecall-1.3.1.apk
 ```
 
 ## 从源码构建
@@ -181,19 +208,20 @@ su -c "grep X1mAntiRecall /data/adb/lspd/log/modules_*.log | tail -30"
 关键日志：
 
 ```text
-HOOKS INSTALLED ... locator=true
+HOOKS INSTALLED ... locator=true locatorMode=neat|renderer
 remote preferences ready: cfg=x1m_recall_cfg history=x1m_recall_history
 revoke candidate ... isSend=0 ...
 INCOMING RECALL BLOCKED ... notice="张三尝试撤回一条消息"
 NOTICE INSERTED ...
-locator span applied markerLocalId=... targetLocalId=...
+locator span applied markerLocalId=... targetLocalId=...            (3220 renderer)
+locator span applied via NeatTextView targetLocalId=... view=...  (3240 NeatTextView)
 HISTORY APPENDED id=... sender=... type=1 textLen=... noticeOk=true
 locator span clicked targetLocalId=...
 native locator dispatched targetLocalId=...
 ```
 
 - **`HOOKS INSTALLED` 后没有 `revoke candidate`**：检查 `runtime=` / `targetClassLoader=` 是否为同一个 `DelegateLastClassLoader`，并核对 `tinker_classN.apk` 中的混淆类。
-- **提示出现但不可点击**：检查 `locator=true`；若为 `locator=false` 查看 `locatorError=`。另外只有提示文本以“一条消息”（或包含该短语）结尾时才会附加原生可定位 Span；自定义模板若删掉“一条消息”则不会变成可点击。
+- **提示出现但不可点击**：检查 `locator=true` 与 `locatorMode=`；若为 `locator=false` 查看 `locatorError=`。另外只有提示文本包含“一条消息”时才会附加原生可定位 Span；自定义模板若删掉“一条消息”则不会变成可点击。8.0.81 路径若零宽后缀被宿主清理，会出现 `locator span applied via NeatTextView` 缺失。
 - **点“一条消息”无跳转**：查看 `locator span applied` 与 `locator span clicked` / `native locator dispatched` 是否依次出现；可能定位事件字段名或 `NeatTextView` setter 与当前热补丁不匹配。
 - **博物馆为空但有人撤回**：检查 `HISTORY APPENDED` / `HISTORY APPEND_FAILED`。历史写入依赖 LSPosed Remote Preferences；若框架返回失败会保留原消息与提示，仅历史缺失。
 - **博物馆/排行榜提示未连接 LSPosed 服务**：从 LSPosed 管理器打开模块；确认模块仍启用且作用域包含微信。
@@ -201,7 +229,7 @@ native locator dispatched targetLocalId=...
 
 ## 已知限制
 
-- 仅适配国内版微信 **8.0.80 / 3220** 的精确混淆映射；Play 版 3202、8.0.81 及其他版本均不支持。
+- 仅适配国内版微信 **8.0.80 / 3220** 与 **8.0.81 / 3240** 的精确混淆映射；Play 版、其他微信版本均不支持。
 - 微信升级或新的 Tinker 热补丁若调整类名/方法签名，Hook 会失效或 `locator=false`，需要重新适配。
 - 历史存于 LSPosed Remote Preferences 的 JSON 字符串中：最多 500 条，每条文字最多 500 字符，超出截断；单次写入过大时可能受框架限制。
 - 撤回历史/排行榜/理由池均为本机单账号数据；清除模块数据、停用 LSPosed 远程配置或卸载模块可能导致历史丢失。
@@ -213,6 +241,7 @@ native locator dispatched targetLocalId=...
 
 - [yylsping/wechat-anti-recall](https://github.com/yylsping/wechat-anti-recall)：MIT；本项目的 libxposed 模块骨架、撤回拦截、自我撤回判定、提示消息插入与可点击定位架构基于其 1.5.0 源码移植。
 - [zilinhero/ZilinVchat](https://github.com/zilinhero/ZilinVchat)：MIT；CN 3220 映射资料、Tinker 运行时 ClassLoader 绑定思路与原生提示插入方案的重要参考。
+- [lovkem1/LOKK](https://github.com/lovkem1/OKK)：其 `okk_adaptation.json` 为 3240 的撤回入口/存储/消息类名提供了交叉核对线索（最终映射以官方 8.0.81 APK 的 dex 实测为准）。
 - [LSPosed](https://github.com/LSPosed/LSPosed) / [libxposed](https://github.com/libxposed/api)：现代 Xposed API 102 及 service 库。
 
 ## License

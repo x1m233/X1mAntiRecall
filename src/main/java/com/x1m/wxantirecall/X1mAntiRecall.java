@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.os.Build;
@@ -46,6 +47,7 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 public final class X1mAntiRecall extends XposedModule {
     static final String TAG = "X1mAntiRecall";
     static final String TARGET_PACKAGE = "com.tencent.mm";
+    static final String MODULE_PACKAGE = "com.x1m.wxantirecall";
     static final int NOTICE_TYPE = 10000;
     static final long NOTICE_DELAY_MS = 800L;
     static final int CACHE_LIMIT = 512;
@@ -166,6 +168,7 @@ public final class X1mAntiRecall extends XposedModule {
     private volatile Handler mainHandler;
     private volatile Object storage;
     private volatile String lastReason;
+    private volatile Context hostAppContext;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -269,6 +272,7 @@ public final class X1mAntiRecall extends XposedModule {
                                       String stage) {
         try {
             Context appContext = host.getApplicationContext();
+            hostAppContext = appContext;
             PackageInfo info = appContext.getPackageManager().getPackageInfo(TARGET_PACKAGE, 0);
             long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? info.getLongVersionCode() : info.versionCode;
@@ -495,14 +499,32 @@ public final class X1mAntiRecall extends XposedModule {
 
     private void appendHistorySafe(RecallRecord record) {
         try {
-            SharedPreferences hp = getRemotePreferences(RecallConfig.GROUP_HISTORY);
-            boolean ok = HistoryStore.append(hp, record);
-            info("HISTORY " + (ok ? "APPENDED" : "APPEND_FAILED") + " id=" + record.id
-                    + " sender=" + record.sender + " type=" + record.type
+            Context ctx = hostAppContext;
+            if (ctx == null) {
+                info("HISTORY DISPATCH_FAILED no host context id=" + record.id);
+                return;
+            }
+            // LSPosed API 102 hands the hooked process a read-only RemotePreferences, so the
+            // record is forwarded to the module app process which owns a writable history file.
+            Intent intent = new Intent(HistoryReceiver.ACTION_APPEND);
+            intent.setClassName(MODULE_PACKAGE, MODULE_PACKAGE + ".HistoryReceiver");
+            intent.addFlags(0x00000020); // Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+            intent.putExtra(HistoryReceiver.EXTRA_ID, record.id);
+            intent.putExtra(HistoryReceiver.EXTRA_TALKER, record.talker);
+            intent.putExtra(HistoryReceiver.EXTRA_SENDER, record.sender);
+            intent.putExtra(HistoryReceiver.EXTRA_TYPE, record.type);
+            intent.putExtra(HistoryReceiver.EXTRA_TEXT, record.text);
+            intent.putExtra(HistoryReceiver.EXTRA_TIME, record.time);
+            intent.putExtra(HistoryReceiver.EXTRA_LOCAL_ID, record.localId);
+            intent.putExtra(HistoryReceiver.EXTRA_SERVER_ID, record.serverId);
+            intent.putExtra(HistoryReceiver.EXTRA_NOTICE_OK, record.noticeOk);
+            ctx.sendBroadcast(intent);
+            info("HISTORY DISPATCHED id=" + record.id + " sender=" + record.sender
+                    + " type=" + record.type
                     + " textLen=" + (record.text == null ? 0 : record.text.length())
                     + " noticeOk=" + record.noticeOk);
         } catch (Throwable error) {
-            failure("history append failed id=" + record.id, error);
+            failure("history dispatch failed id=" + record.id, error);
         }
     }
 

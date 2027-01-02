@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateStatus();
-        if (app.isConnected()) renderCurrentTab();
+        renderCurrentTab();
     }
 
     @Override
@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView footer = tv("v1.3.1 \u00b7 \u4ec5\u672c\u5730 \u00b7 \u65e0\u7f51\u7edc\u6743\u9650 \u00b7 \u5fae\u4fe1 8.0.80 (3220) / 8.0.81 (3240)", 12, MUTED, false);
+        TextView footer = tv("v1.3.2 \u00b7 \u4ec5\u672c\u5730 \u00b7 \u65e0\u7f51\u7edc\u6743\u9650 \u00b7 \u5fae\u4fe1 8.0.80 (3220) / 8.0.81 (3240)", 12, MUTED, false);
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(0, dp(4), 0, dp(8));
         root.addView(footer);
@@ -517,7 +517,7 @@ public final class MainActivity extends Activity {
             toast("\u5c55\u54c1\u5df2\u5220\u9664");
             refreshMuseumPreservingFilters();
         } else {
-            toast("\u5220\u9664\u5931\u8d25\uff1a\u672a\u8fde\u63a5 LSPosed \u670d\u52a1");
+            toast("\u5220\u9664\u5931\u8d25\uff1a\u5386\u53f2\u5b58\u50a8\u4e0d\u53ef\u5199");
         }
     }
 
@@ -665,17 +665,9 @@ public final class MainActivity extends Activity {
     }
 
     private SharedPreferences historyPrefs(boolean toastOnFail) {
-        try {
-            SharedPreferences p = app.freshPrefs(RecallConfig.GROUP_HISTORY);
-            if (p == null) {
-                if (toastOnFail) toast("\u672a\u8fde\u63a5 LSPosed \u670d\u52a1\uff0c\u8bf7\u4ece LSPosed \u7ba1\u7406\u5668\u6253\u5f00\u672c\u6a21\u5757");
-                return null;
-            }
-            return p;
-        } catch (Throwable error) {
-            if (toastOnFail) toast("\u8bfb\u53d6\u64a4\u56de\u5386\u53f2\u5931\u8d25\uff1a" + error.getClass().getSimpleName());
-            return null;
-        }
+        // History is written by HistoryReceiver into this app's own private prefs. The hooked
+        // WeChat process only has a read-only RemotePreferences, so it can never write here itself.
+        return getSharedPreferences(HistoryReceiver.LOCAL_PREFS, Context.MODE_PRIVATE);
     }
 
     private boolean putBool(String key, boolean value) {

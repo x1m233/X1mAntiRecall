@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.x1m.wxantirecall"
-    android:versionCode="5"
-    android:versionName="1.3.1-wx3220-3240">
+    android:versionCode="6"
+    android:versionName="1.3.2-wx3220-3240">
     <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="35" />
     <queries>
         <package android:name="com.tencent.mm" />
@@ -20,6 +20,11 @@
             android:authorities="com.x1m.wxantirecall.XposedService"
             android:exported="true"
             android:directBootAware="true" />
+        <!-- Hook process (WeChat UID) sends recall records here; the receiver writes the
+             module's own private history store. Sender UID is checked on Android 14+. -->
+        <receiver
+            android:name=".HistoryReceiver"
+            android:exported="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
